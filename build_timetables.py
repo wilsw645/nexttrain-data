@@ -194,6 +194,32 @@ def from_tdx(operators):
     return {"version": datetime.date.today().isoformat(), "source": "交通部 TDX 運輸資料流通服務",
             "lines": lines, "timetables": tables}
 
+CALENDAR = "https://cdn.jsdelivr.net/gh/ruyut/TaiwanCalendar/data/{}.json"
+
+def taiwan_calendar():
+    """Weekday holidays and weekend make-up workdays from the government office calendar
+    (行政院人事行政總處辦公日曆表, via ruyut/TaiwanCalendar), this year and next if published."""
+    holidays, workdays = {}, []
+    year = datetime.date.today().year
+    for y in (year, year + 1):
+        try:
+            with urllib.request.urlopen(CALENDAR.format(y), timeout=30) as r:
+                days = json.load(r)
+        except urllib.error.HTTPError as e:
+            if e.code == 404 and y > year:
+                continue  # next year's calendar is usually published mid-year
+            raise
+        for d in days:
+            date = datetime.date(int(d["date"][:4]), int(d["date"][4:6]), int(d["date"][6:]))
+            weekend = date.isoweekday() >= 6
+            if d["isHoliday"] and not weekend:
+                holidays[date.isoformat()] = d.get("description") or "國定假日"
+            elif not d["isHoliday"] and weekend:
+                workdays.append(date.isoformat())
+    if not holidays:
+        raise RuntimeError("holiday calendar came back empty")
+    return {"holidays": holidays, "workdays": sorted(workdays)}
+
 def content_hash(data):
     """Hash of everything except version/hash, so an unchanged timetable keeps its version."""
     body = {k: v for k, v in data.items() if k not in ("version", "hash")}
@@ -210,6 +236,7 @@ if __name__ == "__main__":
     if not a.sample and not (os.environ.get("TDX_CLIENT_ID") and os.environ.get("TDX_CLIENT_SECRET")):
         sys.exit("Set TDX_CLIENT_ID and TDX_CLIENT_SECRET, or pass --sample.")
     data = sample() if a.sample else from_tdx(a.operators.split(","))
+    data["calendar"] = taiwan_calendar()
     if len(data["lines"]) < a.min_lines or len(data["timetables"]) < a.min_timetables:
         sys.exit(f"refusing to write: only {len(data['lines'])} lines, {len(data['timetables'])} timetables")
 
@@ -226,4 +253,5 @@ if __name__ == "__main__":
     # small file the app checks first, so it only downloads the big one when something changed
     with open(os.path.join(os.path.dirname(out), "version.json"), "w", encoding="utf-8") as f:
         json.dump({"version": data["version"], "hash": data["hash"], "bytes": os.path.getsize(out)}, f)
-    print(f"wrote {out}: {len(data['lines'])} lines, {len(data['timetables'])} timetables, hash {data['hash']}")
+    print(f"wrote {out}: {len(data['lines'])} lines, {len(data['timetables'])} timetables, "
+          f"{len(data['calendar']['holidays'])} weekday holidays, hash {data['hash']}")
