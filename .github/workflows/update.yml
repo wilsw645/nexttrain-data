@@ -1,0 +1,39 @@
+name: Update timetables
+
+on:
+  schedule:
+    - cron: "0 18 * * 0"   # every Monday 02:00 Taiwan time
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Download from TDX
+        env:
+          TDX_CLIENT_ID: ${{ secrets.TDX_CLIENT_ID }}
+          TDX_CLIENT_SECRET: ${{ secrets.TDX_CLIENT_SECRET }}
+        run: >
+          python3 build_timetables.py
+          --operators TRTC,NTMC,TYMC,NTDLRT,NTALRT
+          --out .
+          --min-lines 8
+          --min-timetables 600
+      - name: Commit if changed
+        run: |
+          git add timetables.json version.json
+          if git diff --cached --quiet; then
+            echo "No timetable changes."
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "Update timetables $(python3 -c 'import json;print(json.load(open("version.json"))["version"])')"
+            git push
+          fi
